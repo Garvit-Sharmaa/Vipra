@@ -1,0 +1,49 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Build outputs
+api/dist/
+admin-web/.next/
+admin-web/out/
+**/build/
+**/.gradle/
+**/.kotlin/
+mobile/iosApp/Pods/
+mobile/iosApp/build/
+*.xcarchive
+
+# Environment & Secrets (NEVER commit real credentials)
+.env
+.env.*
+!.env.example
+!**/.env.example
+deploy/certs/*.pem
+deploy/certs/*.key
+deploy/certs/*.crt
+
+# Mobile Signing Keystores & Provisioning Profiles
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+google-services.json
+GoogleService-Info.plist
+
+# Logs & Coverage
+*.log
+npm-debug.log*
+coverage/
+**/coverage/
+
+# Internal planning / milestone docs (kept locally, excluded from repo)
+docs/
+**/AGENTS.md
+
+# IDE & OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+*.tsbuildinfo

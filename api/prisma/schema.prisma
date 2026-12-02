@@ -1,0 +1,374 @@
+// This is your Prisma schema file — VIPRA Connect Phase 1
+// Prisma 7+: Database URL is configured in prisma.config.ts (not here)
+// See: https://pris.ly/d/config-datasource
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ACCOUNT (authentication identity — separate from profile)
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Account {
+  id                String        @id @default(uuid())
+  countryCode       String        @db.VarChar(5)
+  phoneNumber       String        @db.VarChar(20)
+  mobileVerifiedAt  DateTime?
+  status            AccountStatus @default(ACTIVE)
+  role              UserRole      @default(MEMBER)
+  refreshTokenHash  String?       // bcrypt hash of current refresh token
+  refreshTokenIssuedAt DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  member            Member?
+  otpAttempts       OtpAttempt[]
+  sessions          Session[]
+  auditLogs         AuditLog[]    @relation("ActorAuditLogs")
+
+  @@unique([countryCode, phoneNumber])
+  @@index([phoneNumber])
+  @@index([role, status])
+  @@map("accounts")
+}
+
+enum AccountStatus {
+  ACTIVE
+  DEACTIVATION_REQUESTED
+  DEACTIVATED
+}
+
+enum UserRole {
+  MEMBER
+  VERIFIER
+  ADMIN
+  SUPER_ADMIN
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// OTP ATTEMPT (rate limiting and abuse prevention)
+// ─────────────────────────────────────────────────────────────────────────────
+
+model OtpAttempt {
+  id          String   @id @default(uuid())
+  accountId   String?
+  account     Account? @relation(fields: [accountId], references: [id])
+  phoneNumber String   @db.VarChar(20)  // denormalized for pre-account lookups
+  ipAddress   String?  @db.VarChar(45)
+  requestedAt DateTime @default(now())
+  verifiedAt  DateTime?
+  failedAt    DateTime?
+  expiresAt   DateTime
+  otpHash     String   // never store OTP in plaintext; store hashed version
+  isUsed      Boolean  @default(false)
+
+  @@index([phoneNumber, requestedAt])
+  @@index([ipAddress, requestedAt])
+  @@index([accountId])
+  @@map("otp_attempts")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SESSION (refresh token tracking)
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Session {
+  id                String   @id @default(uuid())
+  accountId         String
+  account           Account  @relation(fields: [accountId], references: [id])
+  refreshTokenHash  String
+  issuedAt          DateTime @default(now())
+  expiresAt         DateTime
+  revokedAt         DateTime?
+  deviceHint        String?  @db.VarChar(500) // non-sensitive device info for display
+
+  @@index([accountId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MEMBER (profile record — one per verified account)
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Member {
+  id            String        @id @default(uuid())
+  memberId      String?       @unique // e.g. VGF000124 — assigned only after submission
+  accountId     String        @unique
+  account       Account       @relation(fields: [accountId], references: [id])
+  profileStatus ProfileStatus @default(DRAFT)
+  submittedAt   DateTime?
+  verifiedAt    DateTime?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  // Identity
+  fullName      String?       @db.VarChar(200)
+  whatsappNumber String?      @db.VarChar(30)
+  email         String?       @db.VarChar(255)
+
+  // Location (foreign key references to master data)
+  cityId        String?
+  city          MasterDataItem? @relation("MemberCity", fields: [cityId], references: [id])
+  districtId    String?
+  district      MasterDataItem? @relation("MemberDistrict", fields: [districtId], references: [id])
+  stateId       String?
+  state         MasterDataItem? @relation("MemberState", fields: [stateId], references: [id])
+  countryId     String?
+  country       MasterDataItem? @relation("MemberCountry", fields: [countryId], references: [id])
+  nativePlace   String?       @db.VarChar(200)
+
+  // Demographics
+  gender        Gender?
+  dateOfBirth   DateTime?     @db.Date
+  ageGroup      String?       @db.VarChar(50)
+
+  // Community (IDs reference master data)
+  communityId   String?
+  community     MasterDataItem? @relation("MemberCommunity", fields: [communityId], references: [id])
+  subCommunityId String?
+  subCommunity  MasterDataItem? @relation("MemberSubCommunity", fields: [subCommunityId], references: [id])
+
+  // Education
+  qualificationId String?
+  qualification MasterDataItem? @relation("MemberQualification", fields: [qualificationId], references: [id])
+  fieldOfStudy  String?       @db.VarChar(200)
+
+  // Professional
+  professionId  String?
+  profession    MasterDataItem? @relation("MemberProfession", fields: [professionId], references: [id])
+  designation   String?       @db.VarChar(200)
+  company       String?       @db.VarChar(300)
+  industryId    String?
+  industry      MasterDataItem? @relation("MemberIndustry", fields: [industryId], references: [id])
+  workStatus    WorkStatus?
+
+  // Experience
+  yearsOfExperience Int?      @db.SmallInt
+  skills        String[]      // array of skill strings — simple Phase 1 implementation
+
+  // Online Profile
+  linkedInUrl   String?       @db.VarChar(500)
+  websiteUrl    String?       @db.VarChar(500)
+
+  // VIPRA Connection
+  preferredLanguage String?   @db.VarChar(10)
+  willingnessToContribute Boolean?
+
+  // Relations
+  organizations     OrganizationMembership[]
+  consents          ConsentRecord[]
+  statusHistory     ProfileStatusHistory[]
+  communicationPrefs CommunicationPreference[]
+
+  @@index([profileStatus])
+  @@index([profileStatus, submittedAt])
+  @@index([createdAt])
+  @@index([memberId])
+  @@index([stateId])
+  @@index([cityId])
+  @@index([communityId])
+  @@index([professionId])
+  @@index([workStatus])
+  @@map("members")
+}
+
+enum ProfileStatus {
+  DRAFT
+  SUBMITTED
+  NEEDS_UPDATE
+  VERIFIED
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+  PREFER_NOT_TO_SAY
+}
+
+enum WorkStatus {
+  EMPLOYEE
+  BUSINESS_OWNER
+  SELF_EMPLOYED
+  STUDENT
+  RETIRED
+  OTHER
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ORGANIZATION MEMBERSHIP (member-to-org association; multiple allowed)
+// ─────────────────────────────────────────────────────────────────────────────
+
+model OrganizationMembership {
+  id             String         @id @default(uuid())
+  memberId       String
+  member         Member         @relation(fields: [memberId], references: [id])
+  organizationId String
+  organization   MasterDataItem @relation(fields: [organizationId], references: [id])
+  role           String?        @db.VarChar(200)
+  isOfficeBearer Boolean        @default(false)
+  joinedAt       DateTime       @default(now())
+  leftAt         DateTime?
+
+  @@index([memberId])
+  @@map("organization_memberships")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PROFILE STATUS HISTORY (audit trail of status transitions)
+// ─────────────────────────────────────────────────────────────────────────────
+
+model ProfileStatusHistory {
+  id         String        @id @default(uuid())
+  memberId   String
+  member     Member        @relation(fields: [memberId], references: [id])
+  fromStatus ProfileStatus?
+  toStatus   ProfileStatus
+  reason     String?       @db.Text  // verifier-provided reason (e.g., NEEDS_UPDATE reason)
+  actorId    String?       // accountId of the actor (null = system)
+  changedAt  DateTime      @default(now())
+
+  @@index([memberId])
+  @@map("profile_status_history")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CONSENT RECORD (immutable record of each consent event)
+// ─────────────────────────────────────────────────────────────────────────────
+
+model ConsentRecord {
+  id              String      @id @default(uuid())
+  memberId        String
+  member          Member      @relation(fields: [memberId], references: [id])
+  purpose         String      @db.VarChar(100) // e.g., 'PROFILE_STORAGE', 'SMS_MARKETING'
+  noticeVersion   String      @db.VarChar(20)
+  channel         String?     @db.VarChar(50)  // null for profile consent; 'SMS'/'EMAIL'/'WHATSAPP' for comms
+  choice          Boolean     // true = opted in / given; false = opted out / withdrawn
+  capturedAt      DateTime    @default(now())
+  captureSource   String      @db.VarChar(100) // 'MOBILE_APP', 'ADMIN_PORTAL', etc.
+
+  @@index([memberId, purpose])
+  @@map("consent_records")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// COMMUNICATION PREFERENCE (current opt-in state; derived from consent records)
+// ─────────────────────────────────────────────────────────────────────────────
+
+model CommunicationPreference {
+  id        String   @id @default(uuid())
+  memberId  String
+  member    Member   @relation(fields: [memberId], references: [id])
+  channel   String   @db.VarChar(50)  // 'SMS', 'EMAIL', 'WHATSAPP'
+  optedIn   Boolean
+  updatedAt DateTime @updatedAt
+
+  @@unique([memberId, channel])
+  @@map("communication_preferences")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MASTER DATA (reference / dropdown values — admin-managed)
+// ─────────────────────────────────────────────────────────────────────────────
+
+model MasterDataItem {
+  id         String   @id @default(uuid())
+  category   String   @db.VarChar(50)  // 'states', 'cities', 'professions', etc.
+  name       String   @db.VarChar(300)
+  nameHi     String?  @db.VarChar(300) // Hindi localization
+  code       String?  @db.VarChar(50)  // optional stable code (e.g., ISO state code)
+  parentId   String?
+  parent     MasterDataItem?  @relation("MasterDataHierarchy", fields: [parentId], references: [id])
+  children   MasterDataItem[] @relation("MasterDataHierarchy")
+  sortOrder  Int      @default(0)
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  // Back-references from Member
+  memberCities         Member[] @relation("MemberCity")
+  memberDistricts      Member[] @relation("MemberDistrict")
+  memberStates         Member[] @relation("MemberState")
+  memberCountries      Member[] @relation("MemberCountry")
+  memberCommunities    Member[] @relation("MemberCommunity")
+  memberSubCommunities Member[] @relation("MemberSubCommunity")
+  memberQualifications Member[] @relation("MemberQualification")
+  memberProfessions    Member[] @relation("MemberProfession")
+  memberIndustries     Member[] @relation("MemberIndustry")
+  orgMemberships       OrganizationMembership[]
+
+  @@unique([category, name])
+  @@index([category, isActive])
+  @@map("master_data_items")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CAMPAIGN / ATTRIBUTION
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Campaign {
+  id          String   @id @default(uuid())
+  code        String   @unique @db.VarChar(100)
+  name        String   @db.VarChar(300)
+  source      String?  @db.VarChar(100)  // 'QR', 'WhatsApp', 'SMS', 'Email'
+  isActive    Boolean  @default(true)
+  startsAt    DateTime?
+  endsAt      DateTime?
+  createdAt   DateTime @default(now())
+
+  attributions RegistrationAttribution[]
+
+  @@map("campaigns")
+}
+
+model RegistrationAttribution {
+  id          String   @id @default(uuid())
+  memberId    String
+  campaignId  String
+  campaign    Campaign @relation(fields: [campaignId], references: [id])
+  source      String?  @db.VarChar(100)
+  recordedAt  DateTime @default(now())
+
+  @@index([memberId])
+  @@map("registration_attributions")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// AUDIT LOG (immutable audit trail)
+// ─────────────────────────────────────────────────────────────────────────────
+
+model AuditLog {
+  id            String   @id @default(uuid())
+  actorId       String?  // accountId of the actor (null = system)
+  actor         Account? @relation("ActorAuditLogs", fields: [actorId], references: [id])
+  action        String   @db.VarChar(100) // e.g., 'PROFILE_SUBMITTED', 'STATUS_CHANGED'
+  targetType    String   @db.VarChar(50)  // e.g., 'MEMBER', 'ACCOUNT'
+  targetId      String                   // UUID of the target entity
+  correlationId String?  @db.VarChar(100) // request ID for troubleshooting
+  metadata      Json?    // minimized, PII-redacted metadata
+  occurredAt    DateTime @default(now())
+
+  @@index([targetId, targetType])
+  @@index([actorId])
+  @@index([occurredAt])
+  @@map("audit_logs")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MEMBER ID SEQUENCE (separate table to safely generate VGFxxxxxx IDs)
+// ─────────────────────────────────────────────────────────────────────────────
+
+model MemberIdSequence {
+  id          Int    @id @default(autoincrement())
+  prefix      String @default("VGF") @db.VarChar(10)
+  // ID format: prefix + zero-padded sequence = VGF000001
+  // The auto-increment ID IS the sequence number
+
+  @@map("member_id_sequence")
+}

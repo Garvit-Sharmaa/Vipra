@@ -1,0 +1,40 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: vipra_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: vipra_connect_dev
+    ports:
+      - "5432:5432"
+    volumes:
+      - vipra_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d vipra_connect_dev"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    container_name: vipra_api
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: development
+      PORT: 3000
+      DATABASE_URL: postgresql://postgres:password@postgres:5432/vipra_connect_dev?schema=public
+      JWT_ACCESS_SECRET: dev_access_secret_replace_in_production_64_chars_minimum_length
+      JWT_REFRESH_SECRET: dev_refresh_secret_replace_in_production_64_chars_minimum_length
+      OTP_PROVIDER: FAKE
+      CORS_ORIGINS: http://localhost:3001
+    ports:
+      - "3000:3000"
+
+volumes:
+  vipra_pgdata:
